@@ -6,3 +6,5 @@
 - To look at it on a computer: `node serve.mjs` from the top folder, then open http://localhost:8930
 
 Nothing can be bought here yet. The original page at the top of this repo has not been changed. `index.html` pages carry `noindex` until launch.
+
+The `../shop` folder is the second version: a regular online shop with real screenshots of the apps. Look at it with `node serve.mjs shop`.
