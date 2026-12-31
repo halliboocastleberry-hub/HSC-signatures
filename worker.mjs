@@ -1,0 +1,13 @@
+// HSC Signatures: serves the store and keeps the Notify me list and support messages in its own database. No payments yet.
+const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+const SQL = ['CREATE TABLE IF NOT EXISTS notify (email TEXT, product TEXT, at INTEGER, PRIMARY KEY(email, product))', 'CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, email TEXT, text TEXT, at INTEGER)', 'CREATE TABLE IF NOT EXISTS hits (k TEXT PRIMARY KEY, n INTEGER, until INTEGER)'];
+export async function api(request, env, path, now = Date.now()) {
+  if (request.method !== 'POST') return json({ error: 'Not found' }, 404); const o = request.headers.get('origin'); if (o && o !== new URL(request.url).origin) return json({ error: 'Not allowed' }, 403);
+  const b = await request.json().catch(() => null), email = String(b?.email || '').trim().toLowerCase(); if (b?.site) return json({ ok: true }); if (email.length > 160 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return json({ error: 'Check your email address.' }, 400);
+  for (const q of SQL) await env.DB.prepare(q).run(); const ip = request.headers.get('cf-connecting-ip') || 'x', k = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ip + Math.floor(now / 3600000))))].slice(0, 12).map(x => x.toString(16).padStart(2, '0')).join('');
+  await env.DB.prepare('DELETE FROM hits WHERE until<?').bind(now).run(); await env.DB.prepare('INSERT INTO hits VALUES (?,1,?) ON CONFLICT(k) DO UPDATE SET n=n+1').bind(k, now + 3600000).run(); if ((await env.DB.prepare('SELECT n FROM hits WHERE k=?').bind(k).first()).n > 20) return json({ error: 'That’s a lot at once. Try again in an hour.' }, 429);
+  if (path === '/api/notify') { const p = String(b.product || ''); if (!/^[a-z-]{2,40}$/.test(p)) return json({ error: 'Pick a product first.' }, 400); await env.DB.prepare('INSERT INTO notify VALUES (?,?,?) ON CONFLICT DO NOTHING').bind(email, p, now).run(); return json({ ok: true }); }
+  if (path === '/api/message') { const t = String(b.text || '').trim().slice(0, 2000); if (!t) return json({ error: 'Write your message first.' }, 400); await env.DB.prepare('INSERT INTO messages VALUES (?,?,?,?)').bind(crypto.randomUUID(), email, t, now).run(); return json({ ok: true }); }
+  return json({ error: 'Not found' }, 404);
+}
+export default { async fetch(request, env) { const path = new URL(request.url).pathname; return path.startsWith('/api/') ? api(request, env, path).catch(() => json({ error: 'That didn’t go through. Try again.' }, 500)) : env.ASSETS.fetch(request); } };
